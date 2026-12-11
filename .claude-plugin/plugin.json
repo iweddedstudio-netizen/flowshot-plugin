@@ -1,7 +1,7 @@
 {
   "name": "flowshot",
   "displayName": "FlowShot",
-  "version": "1.1.2",
+  "version": "1.1.3",
   "description": "Run your FlowShot studio from Claude: projects, CRM leads and clients, proposals, contracts, invoices, payments, tasks, team, review and client galleries.",
   "author": {
     "name": "FlowShot",
@@ -10,6 +10,9 @@
   },
   "homepage": "https://flowshot.space",
   "privacyPolicyUrl": "https://flowshot.space/legal/privacy",
+  "termsOfServiceUrl": "https://flowshot.space/legal/terms",
+  "supportUrl": "mailto:support@flowshot.space",
+  "documentationUrl": "https://github.com/iweddedstudio-netizen/flowshot-plugin#readme",
   "repository": "https://github.com/iweddedstudio-netizen/flowshot-plugin",
   "license": "MIT",
   "keywords": [
