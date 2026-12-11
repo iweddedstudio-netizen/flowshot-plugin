@@ -1,0 +1,5 @@
+{
+  "mcpServers": {
+    "flowshot": { "type": "http", "url": "https://flowshot-chatgpt.web.app/chatgpt/mcp" }
+  }
+}

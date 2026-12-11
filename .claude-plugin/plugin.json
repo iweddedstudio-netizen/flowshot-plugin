@@ -1,0 +1,11 @@
+{
+  "name": "flowshot",
+  "displayName": "FlowShot",
+  "version": "1.1.0",
+  "description": "Run your FlowShot studio from Claude: projects, CRM leads and clients, proposals, contracts, invoices, payments, tasks, team, review and client galleries.",
+  "author": { "name": "FlowShot", "email": "support@flowshot.space", "url": "https://flowshot.space" },
+  "homepage": "https://flowshot.space",
+  "repository": "https://github.com/iweddedstudio-netizen/flowshot-plugin",
+  "license": "MIT",
+  "keywords": ["flowshot", "crm", "studio", "wedding", "photography", "videography", "galleries"]
+}

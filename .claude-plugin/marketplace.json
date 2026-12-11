@@ -1,0 +1,8 @@
+{
+  "name": "flowshot",
+  "description": "FlowShot plugins for Claude Code.",
+  "owner": { "name": "FlowShot", "email": "support@flowshot.space" },
+  "plugins": [
+    { "name": "flowshot", "source": "./", "description": "Run your FlowShot studio from Claude." }
+  ]
+}
