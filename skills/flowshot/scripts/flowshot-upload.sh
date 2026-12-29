@@ -11,6 +11,19 @@ WORKERS=4
 
 fail() { printf 'FlowShot upload: %s\n' "$1" >&2; exit 1; }
 say() { printf '%s\n' "$1"; }
+# Git Bash on Windows (only it has cygpath) hands curl a path it can open only when the path is an argument of its own
+# and fits the system code page. So the script works inside its own folder and curl only ever sees short local names.
+WINDOWS=0; command -v cygpath >/dev/null 2>&1 && WINDOWS=1
+START=$PWD
+# full_path <path> : the same path, valid from any folder.
+full_path() {
+  local path=$1
+  if [ $WINDOWS = 1 ]; then
+    path=${path//\\//}
+    case "$path" in [A-Za-z]:/*) printf '%s' "$path"; return ;; esac
+  fi
+  case "$path" in /*) printf '%s' "$path" ;; *) printf '%s/%s' "${START%/}" "$path" ;; esac
+}
 
 CHECK=0; SKIP_FAILED=0
 while [ $# -gt 0 ]; do
@@ -37,29 +50,42 @@ esac
 STATE="${TMPDIR:-/tmp}"; STATE="${STATE%/}/flowshot-upload-$UPLOAD_ID"
 (umask 077 && mkdir -p "$STATE") || fail "cannot write to the temporary folder"
 [ -O "$STATE" ] || fail "the temporary folder belongs to another user"
+cd "$STATE" || fail "cannot open the temporary folder"
+FOLDER=$PWD; STATE=.
 trap 'rm -f "${STATE:?}"/tmp.* 2>/dev/null' EXIT
 trap 'kill $(jobs -p) 2>/dev/null; exit 130' INT TERM
 
+# curl_trouble <exit code> : sets REASON when curl failed on this computer (options, reading, writing, memory), not on the network.
+curl_trouble() {
+  case "$1" in
+    2|23|26|27|43) REASON="curl could not read or write a file on this computer (curl error $1)"; return 0 ;;
+  esac
+  return 1
+}
+
 # api <output file> <curl arguments>... : one FlowShot request, retried while the network or server is busy.
 api() {
-  local out=$1 try=0 code; shift
+  local out=$1 try=0 code trouble; shift
   while :; do
+    trouble=0
     code=$(printf 'header = "Authorization: Bearer %s"\n' "$TICKET" \
-      | curl -sS -K - --connect-timeout 20 --max-time 120 -o "$out" -w '%{http_code}' "$@" "$ENDPOINT" 2>/dev/null) || code=000
+      | curl -sS -K - --connect-timeout 20 --max-time 120 -o "$out" -w '%{http_code}' "$@" "$ENDPOINT" 2>/dev/null) || { trouble=$?; code=000; }
+    curl_trouble $trouble && return 1
     case "$code" in 200) return 0 ;; 000|408|429|5??) ;; *) break ;; esac
     try=$((try + 1)); [ $try -ge 7 ] && break
     sleep $((try * try))
   done
-  if [ "$code" = 000 ]; then REASON="no connection to FlowShot"; else REASON=$(sed -n "1s/^error$TAB[^$TAB]*$TAB//p" "$out"); fi
+  if [ "$code" = 000 ]; then REASON="no connection to FlowShot (curl error $trouble)"; else REASON=$(sed -n "1s/^error$TAB[^$TAB]*$TAB//p" "$out"); fi
   [ -n "$REASON" ] || REASON="FlowShot answered $code"
   return 1
 }
 
-# put <signed address> <file> <header file> [content type] : the bytes, straight to storage.
+# put <signed address> <file> <header file> [content type] : the bytes, straight to storage. PUT_ERROR keeps curl's exit code.
 put() {
   local code
+  PUT_ERROR=0
   code=$({ printf 'url = "%s"\nheader = "Expect:"\n' "$1"; [ -n "${4:-}" ] && printf 'header = "Content-Type: %s"\n' "$4"; true; } \
-    | curl -sS -K - --connect-timeout 20 --speed-limit 1000 --speed-time 60 -X PUT --upload-file "$2" -D "$3" -o /dev/null -w '%{http_code}' 2>/dev/null) || return 1
+    | curl -sS -K - --connect-timeout 20 --speed-limit 1000 --speed-time 60 -X PUT --upload-file "$2" -D "$3" -o /dev/null -w '%{http_code}' 2>/dev/null) || { PUT_ERROR=$?; return 1; }
   [ "$code" = 200 ]
 }
 
@@ -87,6 +113,7 @@ send_part() {
         return 0
       fi
     fi
+    curl_trouble $PUT_ERROR && { printf '%s' "$REASON" > "$dir/failed"; return 1; }
     try=$((try + 1)); sleep $((try * 2))
   done
   rm -f "$tmp" "$tmp.api" "$tmp.head"
@@ -127,17 +154,24 @@ send_video() {
 }
 
 # give_up <position> <name> : keeps the reason and tells the user.
-give_up() { printf '%s' "$REASON" > "$STATE/$1.bad"; printf 'FAILED %s: %s\n' "$2" "$REASON" >&2; return 1; }
+give_up() { rm -f "$STATE/tmp.f$1.body"; printf '%s' "$REASON" > "$STATE/$1.bad"; printf 'FAILED %s: %s\n' "$2" "$REASON" >&2; return 1; }
 
 # send_file <file> <position> : leaves "id" or "id:width:height" in the state folder.
 send_file() {
-  local file=$1 index=$2 bytes key step id third fourth try=0 name out="${STATE:?}/tmp.f$2"
+  local file=$1 index=$2 bytes key step id third fourth try=0 name body=$1 out="${STATE:?}/tmp.f$2"
   name=$(basename "$file"); bytes=$(size_of "$file")
   # Name, size and date recognise the file on the next run without reading gigabytes.
   key="k$(printf '%s|%s' "$name" "$(modified "$file")" | cksum | cut -d' ' -f1)x${bytes}"
-  reserve() { api "$out" --data-urlencode op=file --data-urlencode "name=$name" --data-urlencode "bytes=$bytes" --data-urlencode "key=$key"; }
+  # The name goes through a file: on Windows an argument would lose letters outside the system code page.
+  printf '%s' "$name" > "$out.name"
+  reserve() { api "$out" --data-urlencode op=file --data-urlencode "name@$out.name" --data-urlencode "bytes=$bytes" --data-urlencode "key=$key"; }
   reserve || { give_up "$index" "$name"; return 1; }
   IFS="$TAB" read -r step id third fourth < "$out"
+  case "$WINDOWS$step" in
+    1put|1send)
+      body="$out.body"
+      cp "$file" "$body" 2>/dev/null || { REASON="cannot copy the file; check free disk space"; give_up "$index" "$name"; return 1; } ;;
+  esac
   case "$step" in
     uploaded) ;;
     multipart)
@@ -145,7 +179,8 @@ send_file() {
       send_video "$file" "$id" "$third" "$fourth" || { give_up "$index" "$name"; return 1; }
       printf '%s' "$id" > "$STATE/$index.ok"; say "sent $name"; return 0 ;;
     put)
-      until put "$fourth" "$file" "$out.head" "$third"; do
+      until put "$fourth" "$body" "$out.head" "$third"; do
+        curl_trouble $PUT_ERROR && { give_up "$index" "$name"; return 1; }
         try=$((try + 1))
         [ $try -ge 5 ] && { REASON="the file did not go through; check the connection"; give_up "$index" "$name"; return 1; }
         sleep $((try * 2))
@@ -153,9 +188,10 @@ send_file() {
         IFS="$TAB" read -r step id third fourth < "$out"
         [ "$step" = uploaded ] && break
       done ;;
-    send) api "$out" --max-time 600 -H 'Content-Type: application/octet-stream' -H "X-FlowShot-File: $id" --data-binary "@$file" || { give_up "$index" "$name"; return 1; } ;;
+    send) api "$out" --max-time 600 -H 'Content-Type: application/octet-stream' -H "X-FlowShot-File: $id" --data-binary "@$body" || { give_up "$index" "$name"; return 1; } ;;
     *) REASON="unexpected answer from FlowShot"; give_up "$index" "$name"; return 1 ;;
   esac
+  rm -f "$out.body"
   # Repeating this step is safe; after a resumed run it returns the photo size again.
   api "$out" --data-urlencode op=done --data-urlencode "file=$id" --data-urlencode "index=$index" || { give_up "$index" "$name"; return 1; }
   IFS="$TAB" read -r _ id third fourth < "$out"
@@ -175,6 +211,7 @@ accepts() {
   return 1
 }
 for item in "$@"; do
+  item=$(full_path "$item")
   if [ -d "$item" ]; then
     # A folder gives its own files of a suitable type, by name; subfolders are left out.
     for entry in "${item%/}"/*; do
@@ -227,4 +264,4 @@ api "$STATE/tmp.finish" --data-urlencode op=finish --data-urlencode "files@$STAT
 say "Done. $((COUNT - BAD)) of $COUNT file(s) sent."
 cat "$STATE/tmp.finish"
 trap - EXIT
-rm -rf "${STATE:?}"
+cd / && rm -rf "${FOLDER:?}"

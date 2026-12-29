@@ -1,0 +1,2 @@
+# Git on Windows would check the script out with CRLF.
+*.sh text eol=lf

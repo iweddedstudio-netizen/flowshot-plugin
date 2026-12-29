@@ -17,7 +17,7 @@ Call `flowshot_capabilities` once per conversation. If the person is in several 
 - Follow `nextCursor` while `hasMore` is true; `count` is one page, not a total.
 - Filters: equality/`IN` on any field, a range on one field (e.g. `leadId EQUAL …`, `status EQUAL open`).
 - Pipeline stages: `flowshot_get` `crm_settings` id `pipeline`.
-- `flowshot_crm_read` runs lookups through FlowShot's server: file lists, email threads, message context, meeting types, calendar, the session a client booked inside a file (`crmGetDocumentSchedulerBooking`).
+- `flowshot_crm_read` runs lookups through FlowShot's server: file lists, email threads, message context, meeting types, calendar, the session a client booked inside a file (`crmGetDocumentSchedulerBooking`), and the studio's spaces clients can book with the booking page link (`crmListSpaces`).
 
 ## Changing
 
